@@ -144,4 +144,4 @@ jobs:
             podman manifest push --all --format oci "${LOCAL_MANIFEST}" "docker://${FULL_IMAGE}:${{ github.ref_name }}"
           fi
 
-          podman manifest inspect "docker://${FULL_IMAGE}:sha-${{ env.SHORT_SHA }}"
+          podman manifest inspect "${FULL_IMAGE}:sha-${{ env.SHORT_SHA }}"
