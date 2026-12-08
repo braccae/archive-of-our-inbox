@@ -1,0 +1,10 @@
+[Unit]
+Description=Archive of Our Inbox shared rootless pod
+
+[Pod]
+PodName=archive-of-our-inbox
+# Publish only the Calibre-Web UI locally; keep IMAPS (993) and FlareSolverr (8191) internal to the pod.
+PublishPort=127.0.0.1:8083:8083
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,10 @@
+[defaults]
+is_adult: true
+include_images: true
+slow_down_sleep_time: 5
+
+[archiveofourown.org]
+use_flaresolverr_proxy: true
+flaresolverr_proxy_address: 127.0.0.1
+flaresolverr_proxy_port: 8191
+use_basic_cache: false

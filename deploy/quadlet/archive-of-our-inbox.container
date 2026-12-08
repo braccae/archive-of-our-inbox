@@ -1,0 +1,41 @@
+[Unit]
+Description=Archive of Our Inbox IMAPS + AO3 poller container
+After=flaresolverr.service
+Wants=flaresolverr.service
+
+[Container]
+Image=ghcr.io/example/archive-of-our-inbox:latest
+AutoUpdate=registry
+Pod=archive-of-our-inbox.pod
+UserNS=keep-id
+AddCapability=CAP_NET_BIND_SERVICE
+StopSignal=SIGTERM
+StopTimeout=45
+
+Environment=IMAP_HOST=127.0.0.1
+Environment=IMAP_PORT=993
+Environment=IMAP_TLS=true
+Environment=FEEDS_ENABLED=true
+Environment=FEEDS_DIR=/feeds
+Environment=STATE_DB=/data/feeds/state.sqlite
+Environment=MAIL_DB=/data/feeds/mail.sqlite
+Environment=STATUS_FILE=/data/feeds/status.json
+Environment=FLARESOLVERR_URL=http://127.0.0.1:8191
+Environment=SUBSCRIPTIONS_ENABLED=true
+Environment=GIT_REPO=/data/subscriptions
+Environment=GIT_BRANCH=main
+Environment=GIT_SYNC_DELAY=3600
+# Optional: mount /secrets/deploy_key and /secrets/known_hosts and set GIT_REMOTE.
+# Environment=GIT_REMOTE=ssh://git@localhost/example/mail-store.git
+
+Volume=%h/archive-of-our-inbox/feeds:/feeds:ro,Z
+Volume=%h/archive-of-our-inbox/data:/data:rw,Z
+# Volume=%h/archive-of-our-inbox/secrets:/secrets:ro,Z
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

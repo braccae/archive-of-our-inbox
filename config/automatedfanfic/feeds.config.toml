@@ -1,0 +1,15 @@
+# Example AutomatedFanfic configuration for the feeds@localhost account.
+
+[email]
+email = "feeds@localhost"
+password = "local-dev-password"
+server = "127.0.0.1"
+mailbox = "INBOX"
+imap_idle = false
+sleep_time = 30
+mark_read = true
+delete_read = false
+
+[calibre]
+path = "/library"
+update_method = "metadata"

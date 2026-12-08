@@ -1,0 +1,16 @@
+[Unit]
+Description=FlareSolverr proxy container for Archive of Our Inbox
+
+[Container]
+Image=ghcr.io/flaresolverr/flaresolverr:latest
+AutoUpdate=registry
+Pod=archive-of-our-inbox.pod
+Environment=LOG_LEVEL=info
+Environment=TZ=UTC
+
+[Service]
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,20 @@
+[Unit]
+Description=Calibre-Web library UI container
+After=archive-of-our-inbox.service
+
+[Container]
+Image=lscr.io/linuxserver/calibre-web:latest
+AutoUpdate=registry
+Pod=archive-of-our-inbox.pod
+UserNS=keep-id
+Environment=TZ=UTC
+
+Volume=%h/archive-of-our-inbox/calibre-web-config:/config:rw,Z
+Volume=%h/archive-of-our-inbox/library:/books:rw,Z
+
+[Service]
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

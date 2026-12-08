@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "archive-of-our-inbox"
+version = "0.1.0"
+description = "Unified multi-account Twisted IMAP/IMAPS server for AO3 Atom feeds and Git-backed Maildir subscriptions"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "Twisted[tls]==26.10.0",
+]
+
+[project.scripts]
+archive-of-our-inbox = "archive_of_our_inbox.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/archive_of_our_inbox"]

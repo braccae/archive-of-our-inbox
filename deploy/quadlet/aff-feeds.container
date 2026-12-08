@@ -1,0 +1,21 @@
+[Unit]
+Description=AutomatedFanfic worker for feeds@localhost
+After=archive-of-our-inbox.service flaresolverr.service
+Requires=archive-of-our-inbox.service
+
+[Container]
+Image=ghcr.io/example/automatedfanfic:latest
+AutoUpdate=registry
+Pod=archive-of-our-inbox.pod
+UserNS=keep-id
+
+Volume=%h/archive-of-our-inbox/aff/feeds.config.toml:/config/config.toml:ro,Z
+Volume=%h/archive-of-our-inbox/aff/personal.ini:/config/personal.ini:ro,Z
+Volume=%h/archive-of-our-inbox/library:/library:rw,Z
+
+[Service]
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target

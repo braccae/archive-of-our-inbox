@@ -1,0 +1,147 @@
+name: Build and Publish OCI Multi-Arch Image
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build:
+    name: Build OCI (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Prepare image metadata
+        shell: bash
+        run: |
+          echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Ensure Buildah and Podman are installed
+        run: |
+          if ! command -v buildah >/dev/null 2>&1 || ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends buildah podman
+          fi
+          buildah --version
+          podman --version
+
+      - name: Log in to GHCR with Buildah
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | buildah login -u "${{ github.actor }}" --password-stdin "${{ env.REGISTRY }}"
+
+      - name: Build native OCI image
+        run: |
+          LOCAL_TAG="localhost/archive-of-our-inbox:${{ matrix.arch }}"
+          buildah build \
+            --format oci \
+            --platform "${{ matrix.platform }}" \
+            --layers \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --file Containerfile \
+            --tag "${LOCAL_TAG}" \
+            .
+          echo "LOCAL_TAG=${LOCAL_TAG}" >> "$GITHUB_ENV"
+
+      - name: Smoke test built OCI image
+        run: |
+          podman run --rm --entrypoint python "${LOCAL_TAG}" --version
+          podman run --rm --entrypoint archive-of-our-inbox "${LOCAL_TAG}" --help >/dev/null
+
+      - name: Push OCI image by digest
+        run: |
+          ARCH_TAG="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ env.SHORT_SHA }}-${{ matrix.arch }}"
+          buildah push \
+            --format oci \
+            --digestfile "digest-${{ matrix.arch }}.txt" \
+            "${LOCAL_TAG}" \
+            "docker://${ARCH_TAG}"
+          cat "digest-${{ matrix.arch }}.txt"
+
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}.txt
+          if-no-files-found: error
+
+  manifest:
+    name: Create & Push Multi-Arch OCI Manifest
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Prepare image metadata
+        shell: bash
+        run: |
+          echo "IMAGE_NAME=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Ensure Podman is installed
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends podman
+          fi
+          podman --version
+
+      - name: Download architecture digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: artifacts
+
+      - name: Log in to GHCR with Podman
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | podman login -u "${{ github.actor }}" --password-stdin "${{ env.REGISTRY }}"
+
+      - name: Create and push multi-arch OCI manifest index
+        run: |
+          FULL_IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+          AMD64_DIGEST="$(tr -d '[:space:]' < artifacts/digest-amd64/digest-amd64.txt)"
+          ARM64_DIGEST="$(tr -d '[:space:]' < artifacts/digest-arm64/digest-arm64.txt)"
+          LOCAL_MANIFEST="localhost/archive-of-our-inbox-manifest:sha-${{ env.SHORT_SHA }}"
+
+          podman manifest create "${LOCAL_MANIFEST}"
+          podman manifest add "${LOCAL_MANIFEST}" "docker://${FULL_IMAGE}@${AMD64_DIGEST}"
+          podman manifest add "${LOCAL_MANIFEST}" "docker://${FULL_IMAGE}@${ARM64_DIGEST}"
+
+          podman manifest push --all --format oci "${LOCAL_MANIFEST}" "docker://${FULL_IMAGE}:sha-${{ env.SHORT_SHA }}"
+
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            podman manifest push --all --format oci "${LOCAL_MANIFEST}" "docker://${FULL_IMAGE}:latest"
+          fi
+
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            podman manifest push --all --format oci "${LOCAL_MANIFEST}" "docker://${FULL_IMAGE}:${{ github.ref_name }}"
+          fi
+
+          podman manifest inspect "docker://${FULL_IMAGE}:sha-${{ env.SHORT_SHA }}"

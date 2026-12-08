@@ -1,0 +1,73 @@
+# Example Compose specification for running with `podman compose -f compose.example.yml up -d`.
+# All values are strictly synthetic placeholders.
+
+services:
+  archive-of-our-inbox:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/archive-of-our-inbox:latest
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 45s
+    cap_add:
+      - NET_BIND_SERVICE
+    environment:
+      IMAP_HOST: 0.0.0.0
+      IMAP_PORT: "993"
+      IMAP_TLS: "true"
+      FEEDS_ENABLED: "true"
+      FEEDS_DIR: /feeds
+      STATE_DB: /data/feeds/state.sqlite
+      MAIL_DB: /data/feeds/mail.sqlite
+      STATUS_FILE: /data/feeds/status.json
+      FLARESOLVERR_URL: http://flaresolverr:8191
+      SUBSCRIPTIONS_ENABLED: "true"
+      GIT_REPO: /data/subscriptions
+      GIT_BRANCH: main
+      GIT_SYNC_DELAY: "3600"
+    volumes:
+      - ./config/feeds.example:/feeds:ro
+      - ./data:/data:rw
+    depends_on:
+      - flaresolverr
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: info
+      TZ: UTC
+
+  aff-feeds:
+    image: ghcr.io/example/automatedfanfic:latest
+    restart: unless-stopped
+    volumes:
+      - ./config/automatedfanfic/feeds.config.toml:/config/config.toml:ro
+      - ./config/automatedfanfic/personal.ini.example:/config/personal.ini:ro
+      - ./library:/library:rw
+    depends_on:
+      - archive-of-our-inbox
+      - flaresolverr
+
+  aff-subscriptions:
+    image: ghcr.io/example/automatedfanfic:latest
+    restart: unless-stopped
+    volumes:
+      - ./config/automatedfanfic/subscriptions.config.toml:/config/config.toml:ro
+      - ./config/automatedfanfic/personal.ini.example:/config/personal.ini:ro
+      - ./library:/library:rw
+    depends_on:
+      - archive-of-our-inbox
+      - flaresolverr
+
+  calibre-web:
+    image: lscr.io/linuxserver/calibre-web:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8083:8083"
+    environment:
+      TZ: UTC
+    volumes:
+      - ./calibre-web-config:/config:rw
+      - ./library:/books:rw

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>tag:archiveofourown.org,2005:/tags/example-fandom/works</id>
+  <title>Example Fandom - Works | Archive of Our Own</title>
+  <updated>2026-03-05T12:00:00Z</updated>
+  <entry>
+    <id>tag:archiveofourown.org,2005:Work/10001</id>
+    <published>2026-01-10T08:00:00Z</published>
+    <updated>2026-02-15T14:30:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://archiveofourown.org/works/10001" />
+    <title>Clockwork Harbor</title>
+    <author><name>SyntheticAuthorOne</name></author>
+    <category term="Gen" label="Gen" />
+    <summary type="html">&lt;p&gt;by &lt;a rel="author" href="https://archiveofourown.org/users/SyntheticAuthorOne"&gt;SyntheticAuthorOne&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;A synthetic adventure set in an imaginary clockwork harbor.&lt;/p&gt;
+&lt;p&gt;Words: 12,345, Chapters: 4/4, Language: English&lt;/p&gt;
+&lt;ul&gt;
+  &lt;li&gt;Fandoms: &lt;a href="https://archiveofourown.org/tags/Example%20Fandom/works"&gt;Example Fandom&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Rating: &lt;a href="https://archiveofourown.org/tags/Teen%20And%20Up%20Audiences/works"&gt;Teen And Up Audiences&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Warnings: &lt;a href="https://archiveofourown.org/tags/No%20Archive%20Warnings%20Apply/works"&gt;No Archive Warnings Apply&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Relationships: &lt;a href="https://archiveofourown.org/tags/Char%20A*s*Char%20B/works"&gt;Char A/Char B&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Additional Tags: &lt;a href="https://archiveofourown.org/tags/Slow%20Burn/works"&gt;Slow Burn&lt;/a&gt;, &lt;a href="https://archiveofourown.org/tags/Hurt*s*Comfort/works"&gt;Hurt/Comfort&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Stats: Published: 2026-01-10 Updated: 2026-02-15 Words: 12,345 Chapters: 4/4 Kudos: 150 Bookmarks: 25 Hits: 1,200&lt;/p&gt;</summary>
+  </entry>
+  <entry>
+    <id>tag:archiveofourown.org,2005:Work/10002</id>
+    <published>2026-03-01T10:00:00Z</published>
+    <updated>2026-03-05T11:15:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://archiveofourown.org/works/10002" />
+    <title>Voyage Across Worlds</title>
+    <author><name>SyntheticAuthorTwo</name></author>
+    <category term="F/M" label="F/M" />
+    <summary type="html">&lt;p&gt;by &lt;a rel="author" href="https://archiveofourown.org/users/SyntheticAuthorTwo"&gt;SyntheticAuthorTwo&lt;/a&gt;&lt;/p&gt;
+&lt;p&gt;A synthetic crossover journey in French.&lt;/p&gt;
+&lt;p&gt;Words: 3,200, Chapters: 2/?, Language: Fran&amp;#231;ais&lt;/p&gt;
+&lt;ul&gt;
+  &lt;li&gt;Fandoms: &lt;a href="https://archiveofourown.org/tags/Example%20Fandom/works"&gt;Example Fandom&lt;/a&gt;, &lt;a href="https://archiveofourown.org/tags/Second%20Fandom/works"&gt;Second Fandom&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Rating: &lt;a href="https://archiveofourown.org/tags/General%20Audiences/works"&gt;General Audiences&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Warnings: &lt;a href="https://archiveofourown.org/tags/Creator%20Chose%20Not%20To%20Use%20Archive%20Warnings/works"&gt;Creator Chose Not To Use Archive Warnings&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Relationships: &lt;a href="https://archiveofourown.org/tags/Char%20C*s*Char%20D/works"&gt;Char C/Char D&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Additional Tags: &lt;a href="https://archiveofourown.org/tags/Adventure/works"&gt;Adventure&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Stats: Published: 2026-03-01 Updated: 2026-03-05 Words: 3,200 Chapters: 2/? Kudos: 25 Bookmarks: 4 Hits: 300&lt;/p&gt;</summary>
+  </entry>
+  <entry>
+    <id>tag:archiveofourown.org,2005:Work/10003</id>
+    <published>2025-11-01T09:00:00Z</published>
+    <updated>2025-11-01T09:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://archiveofourown.org/works/10003" />
+    <title>Brief Lantern</title>
+    <author><name>SyntheticAuthorThree</name></author>
+    <summary type="html">&lt;p&gt;Short standalone vignette.&lt;/p&gt;
+&lt;p&gt;Words: 500, Chapters: 1/1, Language: English&lt;/p&gt;
+&lt;ul&gt;
+  &lt;li&gt;Fandoms: &lt;a href="https://archiveofourown.org/tags/Example%20Fandom/works"&gt;Example Fandom&lt;/a&gt;&lt;/li&gt;
+  &lt;li&gt;Additional Tags: &lt;a href="https://archiveofourown.org/tags/Short%20Story/works"&gt;Short Story&lt;/a&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Stats: Published: 2025-11-01 Updated: 2025-11-01 Words: 500 Chapters: 1/1 Kudos: 5 Bookmarks: 1 Hits: 40&lt;/p&gt;</summary>
+  </entry>
+</feed>

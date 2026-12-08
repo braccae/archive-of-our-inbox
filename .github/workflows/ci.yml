@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit & Integration Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.15"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install Python ${{ matrix.python-version }} and dependencies
+        run: |
+          uv python install "${{ matrix.python-version }}"
+          uv sync --frozen --python "${{ matrix.python-version }}"
+
+      - name: Run unittest suite
+        run: uv run --frozen --python "${{ matrix.python-version }}" python -m unittest discover -s tests -v
+
+  container-test:
+    name: OCI Container Build & Test (Python 3.15)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Ensure Buildah and Podman are installed
+        run: |
+          if ! command -v buildah >/dev/null 2>&1 || ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends buildah podman
+          fi
+          buildah --version
+          podman --version
+
+      - name: Build OCI image with Buildah
+        run: |
+          buildah build \
+            --format oci \
+            --file Containerfile \
+            --tag localhost/archive-of-our-inbox:ci \
+            .
+
+      - name: Verify Python 3.15 and run test suite inside OCI container
+        run: |
+          podman run --rm --entrypoint python localhost/archive-of-our-inbox:ci --version
+          podman run --rm --entrypoint python \
+            -v "${{ github.workspace }}/tests:/app/tests:ro" \
+            localhost/archive-of-our-inbox:ci \
+            -m unittest discover -s /app/tests -v

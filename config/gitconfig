@@ -1,0 +1,13 @@
+[user]
+    name = Archive of Our Inbox
+    email = archive-of-our-inbox@localhost
+[core]
+    hooksPath = /dev/null
+[pull]
+    rebase = true
+[push]
+    default = simple
+[init]
+    defaultBranch = main
+[safe]
+    directory = /data/subscriptions
