@@ -57,6 +57,7 @@ class SingleMailboxAccount(imap4.MemoryAccount):
         if self.on_select is None:
             return _finalize()
 
+        logger.debug("Running pre-select hook for account=%s", self.name)
         d = defer.maybeDeferred(self.on_select)
 
         def _on_err(failure: Any) -> None:
@@ -72,12 +73,20 @@ class SingleMailboxAccount(imap4.MemoryAccount):
         return d
 
     def delete(self, name: str) -> None:
+        logger.warning("IMAP DELETE rejected for account=%s mailbox=%r", self.name, name)
         raise imap4.MailboxException("Deleting mailboxes is not permitted")
 
     def create(self, pathspec: str) -> bool:
+        logger.warning("IMAP CREATE rejected for account=%s mailbox=%r", self.name, pathspec)
         raise imap4.MailboxException("Creating mailboxes is not permitted")
 
     def rename(self, oldname: str, newname: str) -> None:
+        logger.warning(
+            "IMAP RENAME rejected for account=%s old=%r new=%r",
+            self.name,
+            oldname,
+            newname,
+        )
         raise imap4.MailboxException("Renaming mailboxes is not permitted")
 
 
@@ -129,6 +138,8 @@ class MultiAccountRealm:
 
         account = self._accounts.get(user)
         if account is None:
+            logger.warning("IMAP login rejected: unknown or disabled account %r", user)
             raise error.UnauthorizedLogin(f"Unknown or disabled account: {user}")
 
+        logger.info("IMAP login accepted: user=%r account=%s", user, account.name)
         return imap4.IAccount, account, lambda: None

@@ -17,7 +17,7 @@ from typing import Any
 from twisted.cred import portal
 from twisted.internet import defer, reactor, task, threads
 
-from archive_of_our_inbox.backends.git_sync import GitMaildirController
+from archive_of_our_inbox.backends.git_sync import GitMaildirController, redact_remote_url
 from archive_of_our_inbox.backends.maildir_mailbox import MaildirMailbox
 from archive_of_our_inbox.backends.sqlite_mailbox import MailStore, SqliteMailbox
 from archive_of_our_inbox.config import AppConfig, load_config
@@ -35,8 +35,12 @@ _SUBCOMMANDS = frozenset(
 )
 
 
-def _configure_logging(verbose: bool) -> None:
-    level = logging.DEBUG if verbose else logging.INFO
+def _configure_logging(level_name: str = "INFO", *, verbose: bool = False) -> None:
+    level = (
+        logging.DEBUG
+        if verbose
+        else getattr(logging, level_name.strip().upper(), logging.INFO)
+    )
     logging.basicConfig(
         level=level,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
@@ -182,7 +186,7 @@ def _cmd_search_to_feed(args: argparse.Namespace) -> int:
 
 
 def _cmd_serve(config: AppConfig, args: argparse.Namespace) -> int:
-    _configure_logging(bool(getattr(args, "verbose", False)))
+    _configure_logging(config.log_level, verbose=bool(getattr(args, "verbose", False)))
     config.validate_for_serve()
 
     feeds_box: SqliteMailbox | None = None
@@ -190,10 +194,20 @@ def _cmd_serve(config: AppConfig, args: argparse.Namespace) -> int:
     ephemeral_box: MaildirMailbox | None = None
     git_controller: GitMaildirController | None = None
     open_boxes: list[Any] = []
+    enabled_accounts: list[str] = []
 
     if config.feeds.enabled:
         feeds_box = SqliteMailbox(config.feeds.mail_db)
         open_boxes.append(feeds_box)
+        enabled_accounts.append("feeds")
+        logger.info(
+            "Enabled account feeds: mail_db=%s state_db=%s feeds_dir=%s messages=%d unseen=%d",
+            config.feeds.mail_db,
+            config.feeds.state_db,
+            config.feeds.feeds_dir,
+            feeds_box.getMessageCount(),
+            feeds_box.getUnseenCount(),
+        )
 
     if config.subscriptions.enabled:
         git_controller = GitMaildirController(
@@ -216,12 +230,36 @@ def _cmd_serve(config: AppConfig, args: argparse.Namespace) -> int:
             git_controller=git_controller,
         )
         open_boxes.append(subscriptions_box)
+        enabled_accounts.append("subscriptions")
+        remote_display = (
+            redact_remote_url(config.subscriptions.git_remote)
+            if config.subscriptions.git_remote
+            else "<local-only>"
+        )
+        logger.info(
+            "Enabled account subscriptions: repo=%s maildir=%s branch=%s remote=%s sync_delay=%.0fs messages=%d unseen=%d",
+            config.subscriptions.git_repo,
+            config.subscriptions.git_maildir,
+            config.subscriptions.git_branch,
+            remote_display,
+            config.subscriptions.sync_delay,
+            subscriptions_box.getMessageCount(),
+            subscriptions_box.getUnseenCount(),
+        )
 
     if config.ephemeral.enabled:
         if config.ephemeral.wipe_on_startup and config.ephemeral.maildir.exists():
+            logger.info("Wiping ephemeral Maildir at %s", config.ephemeral.maildir)
             shutil.rmtree(config.ephemeral.maildir)
         ephemeral_box = MaildirMailbox(config.ephemeral.maildir)
         open_boxes.append(ephemeral_box)
+        enabled_accounts.append("ephemeral")
+        logger.info(
+            "Enabled account ephemeral: maildir=%s wipe_on_startup=%s messages=%d",
+            config.ephemeral.maildir,
+            config.ephemeral.wipe_on_startup,
+            ephemeral_box.getMessageCount(),
+        )
 
     realm = MultiAccountRealm(
         feeds_box=feeds_box,
@@ -244,19 +282,36 @@ def _cmd_serve(config: AppConfig, args: argparse.Namespace) -> int:
         )
         scheme = "IMAP"
 
-    logger.info("Listening (%s) on %s:%d", scheme, config.imap_host, config.imap_port)
+    logger.info(
+        "Listening (%s) on %s:%d (accounts=%s)",
+        scheme,
+        config.imap_host,
+        config.imap_port,
+        ",".join(enabled_accounts),
+    )
 
     stop_event = threading.Event()
     poller_thread: threading.Thread | None = None
     if config.feeds.enabled and not getattr(args, "imap_only", False):
+        only_feed = getattr(args, "feed", None)
+        logger.info(
+            "Starting AO3 feed poller: feeds_dir=%s tick=%.0fs min_gap=%.0fs flaresolverr=%s%s",
+            config.feeds.feeds_dir,
+            config.feeds.tick_seconds,
+            config.feeds.min_request_gap_seconds,
+            config.feeds.flaresolverr_url,
+            f" only={only_feed!r}" if only_feed else "",
+        )
         poller_thread = threading.Thread(
             target=run_loop,
             args=(config.feeds,),
-            kwargs={"only": getattr(args, "feed", None), "stop_event": stop_event},
+            kwargs={"only": only_feed, "stop_event": stop_event},
             daemon=True,
             name="ao3-poller",
         )
         poller_thread.start()
+    elif config.feeds.enabled:
+        logger.info("AO3 feed poller disabled (--imap-only)")
 
     prune_call: task.LoopingCall | None = None
     if (
@@ -264,6 +319,11 @@ def _cmd_serve(config: AppConfig, args: argparse.Namespace) -> int:
         and config.subscriptions.retention_days > 0
         and config.subscriptions.prune_interval > 0
     ):
+        logger.info(
+            "Scheduled subscriptions retention prune every %.0fs (retention=%dd)",
+            config.subscriptions.prune_interval,
+            config.subscriptions.retention_days,
+        )
         prune_call = task.LoopingCall(
             subscriptions_box.prune_seen, config.subscriptions.retention_days
         )
@@ -296,8 +356,10 @@ def _cmd_serve(config: AppConfig, args: argparse.Namespace) -> int:
         watchdog = reactor.callLater(30.0, _force_stop)
 
         if poller_thread is not None and poller_thread.is_alive():
+            logger.info("Waiting for AO3 feed poller thread to stop")
             waiters.append(threads.deferToThread(poller_thread.join, 5.0))
         if git_controller is not None:
+            logger.info("Flushing pending Git Maildir sync before shutdown")
             waiters.append(defer.maybeDeferred(git_controller.flush))
 
         done = defer.gatherResults(waiters, consumeErrors=True)
@@ -310,6 +372,7 @@ def _cmd_serve(config: AppConfig, args: argparse.Namespace) -> int:
                     box.destroy()
                 except Exception:
                     logger.exception("Error closing mailbox %r", box)
+            logger.info("Shutdown complete")
             if reactor.running:
                 reactor.stop()
 
@@ -356,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "health":
         return _cmd_health(config)
     if args.command == "poll-once":
-        _configure_logging(bool(args.verbose))
+        _configure_logging(config.log_level, verbose=bool(args.verbose))
         return run_once(
             config.feeds,
             only=args.feed,

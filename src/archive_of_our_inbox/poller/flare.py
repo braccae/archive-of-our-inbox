@@ -6,10 +6,12 @@ import html
 import json
 import logging
 import re
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,11 @@ _PRE_WRAP_RE = re.compile(
 _BOT_BLOCK_MARKERS = (
     "bot servers are currently overloaded",
     "systems think you may be a robot",
+)
+_ERROR_REDIRECT_PATHS = frozenset({"/404", "/500", "/502", "/503"})
+_ERROR_TITLE_RE = re.compile(
+    r"<title>\s*(?:404\s+Error|50[023]\b|429\b|Retry\s+later)",
+    flags=re.IGNORECASE,
 )
 
 
@@ -79,6 +86,14 @@ def flare_get(
         method="POST",
     )
     timeout_sec = max(5.0, (max_timeout_ms / 1000.0) + 15.0)
+    logger.debug(
+        "FlareSolverr request.get url=%s endpoint=%s timeout_ms=%d cookies=%d",
+        url,
+        endpoint,
+        int(max_timeout_ms),
+        len(cookies) if cookies else 0,
+    )
+    started = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             http_status = getattr(resp, "status", 200)
@@ -108,14 +123,34 @@ def flare_get(
     if sol_status >= 400:
         raise FetchError(f"Upstream HTTP {sol_status} via FlareSolverr for {url}")
 
+    sol_url = str(solution.get("url") or "")
+    if sol_url and urlparse(sol_url).path.rstrip("/") in _ERROR_REDIRECT_PATHS:
+        raise FetchError(f"AO3 error redirect ({sol_url}) for {url}")
+
     body = str(solution.get("response") or "")
     if not body.strip():
         raise FetchError(f"Empty response body from FlareSolverr for {url}")
 
     body = _unwrap_pre_xml(body)
+    stripped_lower = body.strip().lower()
+    if stripped_lower == "retry later":
+        raise FetchError(f"AO3 rate-limit page detected for {url}: Retry later")
+    head_lower = body.lstrip()[:500].lower()
+    if head_lower.startswith("<!doctype html") or "<html" in head_lower:
+        if match := _ERROR_TITLE_RE.search(body):
+            raise FetchError(f"AO3 error page ({match.group(0).strip()}) for {url}")
+
     lower = body.lower()
     for marker in _BOT_BLOCK_MARKERS:
         if marker in lower:
             raise FetchError(f"AO3 anti-bot page detected for {url}: {marker}")
 
+    elapsed = time.monotonic() - started
+    logger.debug(
+        "FlareSolverr OK url=%s status=%d bytes=%d elapsed=%.2fs",
+        url,
+        sol_status,
+        len(body),
+        elapsed,
+    )
     return body

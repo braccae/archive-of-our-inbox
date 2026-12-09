@@ -125,6 +125,21 @@ class SqliteMailboxTests(unittest.TestCase):
         self.assertEqual(store.unseen(), 1)
         store.close()
 
+    def test_sqlite_mailbox_operational_logging(self) -> None:
+        with self.assertLogs("archive_of_our_inbox.backends.sqlite_mailbox", level="INFO") as cm:
+            mbox = SqliteMailbox(self.db_path)
+            u1 = mbox.addMessage(b"Subject: A\r\nMessage-ID: <log1@localhost>\r\n\r\na\r\n").result
+            mbox.addMessage(b"Subject: Dup\r\nMessage-ID: <log1@localhost>\r\n\r\nb\r\n")
+            mbox.store(imap4.MessageSet(u1), ["\\Seen", "\\Deleted"], 1, uid=1)
+            mbox.expunge()
+            mbox.destroy()
+
+        joined = "\n".join(cm.output)
+        self.assertIn("SQLite append", joined)
+        self.assertIn("duplicate message_id=", joined)
+        self.assertIn("SQLite store", joined)
+        self.assertIn("SQLite expunge", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

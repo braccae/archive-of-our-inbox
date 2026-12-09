@@ -1,14 +1,17 @@
 # Example AO3 tag feed configuration (synthetic values only).
 [feed]
 name = "Example Fandom"
-url = "https://archiveofourown.org/tags/example-fandom/works.atom"
+url = "https://archiveofourown.org/tags/Example%20Fandom/works"
 enabled = true
 poll_interval = 900
 backfill_pages = 0
 
 [filters]
 languages = ["en"]
+# Numeric bounds: 0, -1, or omitting the key means unlimited / disabled.
 words_min = 1000
+words_max = 0
+min_kudos = 0
 required_match = "all"
 required_tags = []
 excluded_tags = []

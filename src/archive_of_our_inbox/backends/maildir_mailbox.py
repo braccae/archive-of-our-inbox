@@ -81,6 +81,7 @@ class MaildirMailbox:
         self.next_uid: int = 1
         self.uids: dict[str, int] = {}
         self._entries: list[tuple[int, int, _DiskEntry]] = []
+        self._initialized: bool = False
 
         self._load_or_init_uidmap()
         if self.git_controller is not None:
@@ -120,6 +121,11 @@ class MaildirMailbox:
             self.next_uid = 1
             self.uids = {}
             self._save_uidmap()
+            logger.info(
+                "Maildir initialized uidmap at %s (uidvalidity=%d)",
+                self.uidmap_path,
+                self.uidvalidity,
+            )
             return
 
         self.uidvalidity = int(loaded["uidvalidity"]) or 1
@@ -132,6 +138,13 @@ class MaildirMailbox:
         self.next_uid = max(int(loaded["next_uid"]), min_next)
         if self.next_uid != int(loaded["next_uid"]) or len(self.uids) != len(loaded["uids"]):
             self._save_uidmap()
+        logger.debug(
+            "Maildir loaded uidmap %s (uidvalidity=%d, next_uid=%d, tracked=%d)",
+            self.uidmap_path,
+            self.uidvalidity,
+            self.next_uid,
+            len(self.uids),
+        )
 
     def _scan_maildir(self) -> dict[str, _DiskEntry]:
         entries: dict[str, _DiskEntry] = {}
@@ -174,11 +187,13 @@ class MaildirMailbox:
         before_uids = dict(self.uids)
         before_next = self.next_uid
 
+        removed_bases = [base for base in before_uids if base not in scanned]
+        added_bases = [base for base in sorted(scanned.keys()) if base not in before_uids]
+
         self.uids = {base: uid for base, uid in self.uids.items() if base in scanned}
-        for base in sorted(scanned.keys()):
-            if base not in self.uids:
-                self.uids[base] = self.next_uid
-                self.next_uid += 1
+        for base in added_bases:
+            self.uids[base] = self.next_uid
+            self.next_uid += 1
 
         ordered = sorted(scanned.keys(), key=lambda base: self.uids[base])
         self._entries = [
@@ -188,6 +203,37 @@ class MaildirMailbox:
 
         if self.uids != before_uids or self.next_uid != before_next:
             self._save_uidmap()
+
+        if not self._initialized:
+            self._initialized = True
+            logger.info(
+                "Maildir scanned %s: messages=%d unseen=%d uidvalidity=%d uidnext=%d",
+                self.path,
+                len(self._entries),
+                self.getUnseenCount(),
+                self.uidvalidity,
+                self.next_uid,
+            )
+        elif added_bases or removed_bases:
+            logger.info(
+                "Maildir refresh %s: +%d added, -%d removed (messages=%d unseen=%d)",
+                self.path,
+                len(added_bases),
+                len(removed_bases),
+                len(self._entries),
+                self.getUnseenCount(),
+            )
+            for base in added_bases:
+                logger.debug("Maildir discovered message %s (uid=%d)", base, self.uids[base])
+            for base in removed_bases:
+                logger.debug("Maildir removed missing message %s", base)
+        else:
+            logger.debug(
+                "Maildir refresh %s: unchanged (messages=%d unseen=%d)",
+                self.path,
+                len(self._entries),
+                self.getUnseenCount(),
+            )
 
     def getFlags(self) -> list[str]:
         return list(MAILBOX_FLAGS)
@@ -286,8 +332,9 @@ class MaildirMailbox:
         cur_dir.mkdir(parents=True, exist_ok=True)
         updated: dict[int, list[str]] = {}
         mutated = False
+        changed = 0
 
-        for seq, _uid_val, entry in self._selected(messages, bool(uid)):
+        for seq, uid_val, entry in self._selected(messages, bool(uid)):
             current = set(entry.flags)
             if mode == 0:
                 new_letters = set(target_letters)
@@ -298,14 +345,26 @@ class MaildirMailbox:
             new_str = letters_to_str(new_letters)
             dest = cur_dir / f"{entry.base}:2,{new_str}"
 
+            entry_changed = False
             if entry.path != dest:
+                logger.debug(
+                    "Maildir store move %s -> %s (uid=%d)",
+                    entry.path.name,
+                    dest.name,
+                    uid_val,
+                )
                 os.replace(entry.path, dest)
                 mutated = True
+                entry_changed = True
 
             for dup in list(entry.all_paths):
                 if dup != dest and dup.exists():
                     dup.unlink()
                     mutated = True
+                    entry_changed = True
+
+            if entry_changed:
+                changed += 1
 
             entry.path = dest
             entry.flags = new_str
@@ -313,8 +372,23 @@ class MaildirMailbox:
             entry.all_paths = [dest]
             updated[seq] = letters_to_imap(new_str)
 
-        if mutated and self.on_mutate is not None:
-            self.on_mutate("store")
+        mode_str = "set" if mode == 0 else ("+add" if mode > 0 else "-remove")
+        if mutated:
+            logger.info(
+                "Maildir store %s: updated %d message(s) (mode=%s flags=%s)",
+                self.path,
+                changed,
+                mode_str,
+                letters_to_imap(letters_to_str(target_letters)),
+            )
+            if self.on_mutate is not None:
+                self.on_mutate("store")
+        else:
+            logger.debug(
+                "Maildir store %s: no changes (%d matched)",
+                self.path,
+                len(updated),
+            )
         return updated
 
     def expunge(self) -> list[int]:
@@ -324,6 +398,7 @@ class MaildirMailbox:
             if "T" in entry.flags
         ]
         if not to_delete:
+            logger.debug("Maildir expunge %s: nothing to expunge", self.path)
             return []
 
         deleted_seqs: list[int] = []
@@ -334,6 +409,12 @@ class MaildirMailbox:
             deleted_seqs.append(seq)
 
         self.refresh()
+        logger.info(
+            "Maildir expunge %s: deleted %d message(s) (seqs=%s)",
+            self.path,
+            len(deleted_seqs),
+            deleted_seqs,
+        )
         if self.on_mutate is not None:
             self.on_mutate("expunge")
         return deleted_seqs
@@ -383,6 +464,14 @@ class MaildirMailbox:
 
         self.refresh()
         uid = self.uids[key]
+        logger.info(
+            "Maildir append %s: uid=%d key=%s flags=%s bytes=%d",
+            self.path,
+            uid,
+            key,
+            letters_to_imap(flag_str),
+            len(raw),
+        )
         if self.on_mutate is not None:
             self.on_mutate("append")
         return defer.succeed(uid)
@@ -408,8 +497,21 @@ class MaildirMailbox:
 
         if removed > 0:
             self.refresh()
+            logger.info(
+                "Maildir prune %s: removed %d seen message(s) older than %dd (remaining=%d)",
+                self.path,
+                removed,
+                retention_days,
+                len(self._entries),
+            )
             if self.on_mutate is not None:
                 self.on_mutate("prune")
+        else:
+            logger.debug(
+                "Maildir prune %s: 0 seen messages older than %dd",
+                self.path,
+                retention_days,
+            )
         return removed
 
     def destroy(self) -> None:

@@ -60,6 +60,19 @@ def _map_bool_param(val: str | None) -> str | None:
     return None
 
 
+def ao3_encode_tag(tag: str) -> str:
+    """Encode an AO3 tag name for use in ``/tags/<tag>/works`` URLs."""
+    mapped = (
+        tag.strip()
+        .replace("/", "*s*")
+        .replace("&", "*a*")
+        .replace(".", "*d*")
+        .replace("#", "*h*")
+        .replace("?", "*q*")
+    )
+    return quote(mapped, safe="*-_~()")
+
+
 def _slug_name(tag_id: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9]+", "-", tag_id.strip().lower()).strip("-")
     return slug or "ao3-feed"
@@ -83,7 +96,7 @@ def search_url_to_toml(
     if feed_url:
         resolved_feed_url = feed_url.strip()
     elif tag_id:
-        resolved_feed_url = f"https://archiveofourown.org/tags/{quote(tag_id, safe='')}/works.atom"
+        resolved_feed_url = f"https://archiveofourown.org/tags/{ao3_encode_tag(tag_id)}/works"
     else:
         raise ValueError("AO3 search URL does not specify tag_id; provide --feed-url")
 

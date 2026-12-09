@@ -13,6 +13,17 @@ from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
+_KNOWN_FEED_KEYS = frozenset(
+    {
+        "name",
+        "url",
+        "enabled",
+        "poll_interval",
+        "poll_interval_seconds",
+        "backfill_pages",
+    }
+)
+
 _KNOWN_FILTER_KEYS = frozenset(
     {
         "required_relationships",
@@ -78,13 +89,17 @@ def _as_str_tuple(value: Any, name: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _as_nonneg_int(value: Any, name: str) -> int | None:
+def _as_optional_limit(value: Any, name: str) -> int | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigError(f"Filter {name!r} must be an integer")
-    if value < 0:
-        raise ConfigError(f"Filter {name!r} must be >= 0")
+    if value in (0, -1):
+        return None
+    if value < -1:
+        raise ConfigError(
+            f"Filter {name!r} must be >= 0 (use 0 or -1 for unlimited)"
+        )
     return value
 
 
@@ -153,8 +168,8 @@ class Filters:
             raise ConfigError("Filter 'required_match' must be 'all' or 'any'")
         req_match = req_match_raw.strip().lower()
 
-        words_min = _as_nonneg_int(table.get("words_min"), "words_min")
-        words_max = _as_nonneg_int(table.get("words_max"), "words_max")
+        words_min = _as_optional_limit(table.get("words_min"), "words_min")
+        words_max = _as_optional_limit(table.get("words_max"), "words_max")
         if words_min is not None and words_max is not None and words_max < words_min:
             raise ConfigError("Filter 'words_max' must be >= 'words_min'")
 
@@ -183,7 +198,7 @@ class Filters:
             words_max=words_max,
             complete=_as_tri_state(table.get("complete"), "complete"),
             crossover=_as_tri_state(table.get("crossover"), "crossover"),
-            min_kudos=_as_nonneg_int(table.get("min_kudos"), "min_kudos"),
+            min_kudos=_as_optional_limit(table.get("min_kudos"), "min_kudos"),
             published_since=pub_since,
             published_until=pub_until,
             updated_since=upd_since,
@@ -216,6 +231,10 @@ def load_feed_file(path: Path, allowed_hosts: Iterable[str]) -> FeedConfig:
     if not isinstance(feed_tbl, dict):
         raise ConfigError(f"{path.name}: missing [feed] table")
 
+    for key in sorted(feed_tbl.keys()):
+        if key not in _KNOWN_FEED_KEYS:
+            logger.warning("Unknown feed key %r in %s", key, path.name)
+
     raw_url = feed_tbl.get("url")
     if not isinstance(raw_url, str):
         raise ConfigError(f"{path.name}: [feed].url must be a string")
@@ -230,7 +249,17 @@ def load_feed_file(path: Path, allowed_hosts: Iterable[str]) -> FeedConfig:
     if not isinstance(enabled, bool):
         raise ConfigError(f"{path.name}: [feed].enabled must be a boolean")
 
-    poll_interval = feed_tbl.get("poll_interval", 900)
+    if "poll_interval" in feed_tbl:
+        poll_interval = feed_tbl["poll_interval"]
+        if "poll_interval_seconds" in feed_tbl:
+            logger.warning(
+                "%s: both 'poll_interval' and 'poll_interval_seconds' set; using 'poll_interval'",
+                path.name,
+            )
+    elif "poll_interval_seconds" in feed_tbl:
+        poll_interval = feed_tbl["poll_interval_seconds"]
+    else:
+        poll_interval = 900
     if isinstance(poll_interval, bool) or not isinstance(poll_interval, int):
         raise ConfigError(f"{path.name}: [feed].poll_interval must be an integer")
     if poll_interval < 60:
@@ -280,7 +309,11 @@ def scan_feeds(
         try:
             cfg = load_feed_file(path, allowed_hosts)
         except ConfigError as exc:
-            errors.append(f"{path.name}: {exc}")
+            msg = str(exc)
+            if msg.startswith(f"{path.name}:") or msg.startswith(f"Failed to parse {path.name}:"):
+                errors.append(msg)
+            else:
+                errors.append(f"{path.name}: {msg}")
             continue
 
         prev = seen_urls.get(cfg.url)

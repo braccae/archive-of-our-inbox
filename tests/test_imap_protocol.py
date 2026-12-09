@@ -160,6 +160,64 @@ class IMAPProtocolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cfg_none.validate_for_serve()
 
+        self.assertEqual(load_config({}).log_level, "INFO")
+        self.assertEqual(load_config({"LOG_LEVEL": "debug"}).log_level, "DEBUG")
+        with self.assertRaises(ValueError):
+            load_config({"LOG_LEVEL": "verbose"})
+
+    def test_imap_logging_operations_and_credential_redaction(self) -> None:
+        with self.assertLogs("archive_of_our_inbox.imap", level="DEBUG") as cm:
+            bad_proto, bad_transport = _make_session(self.realm)
+            _send(bad_proto, bad_transport, b'A1 LOGIN "unknown@localhost" "secret-bad-pw"')
+            bad_proto.connectionLost(None)
+
+            proto, transport = _make_session(self.realm)
+            _send(proto, transport, b'A1 LOGIN "feeds@localhost" "secret-good-pw"')
+            _send(proto, transport, b"A2 SELECT INBOX")
+
+            raw = b"Subject: Logged\r\nMessage-ID: <logged@localhost>\r\n\r\nBody\r\n"
+            _send(proto, transport, b"A3 APPEND INBOX {%d}" % len(raw))
+            transport.clear()
+            proto.dataReceived(raw + b"\r\n")
+
+            _send(proto, transport, b"A4 UID SEARCH UNSEEN")
+            _send(proto, transport, b"A5 UID STORE 1 +FLAGS (\\Seen \\Deleted)")
+            _send(proto, transport, b"A6 STATUS INBOX (MESSAGES UNSEEN)")
+            _send(proto, transport, b"A7 EXPUNGE")
+            _send(proto, transport, b"A8 CLOSE")
+            _send(proto, transport, b"A9 LOGOUT")
+            proto.connectionLost(None)
+
+            # Test UID FETCH on a separate session because Twisted's cooperative
+            # spewMessage blocks the StringTransport protocol when no reactor runs.
+            self.feeds_box.addMessage(b"Subject: Fetch\r\nMessage-ID: <f@localhost>\r\n\r\nBody\r\n")
+            fetch_proto, fetch_transport = _make_session(self.realm)
+            _send(fetch_proto, fetch_transport, b'B1 LOGIN "feeds@localhost" "secret-fetch-pw"')
+            _send(fetch_proto, fetch_transport, b"B2 SELECT INBOX")
+            _send(fetch_proto, fetch_transport, b"B3 UID FETCH 2 (BODY.PEEK[])")
+            fetch_proto.connectionLost(None)
+
+        joined = "\n".join(cm.output)
+        self.assertNotIn("secret-bad-pw", joined)
+        self.assertNotIn("secret-good-pw", joined)
+        self.assertNotIn("secret-fetch-pw", joined)
+        for expected in (
+            "IMAP connect:",
+            "IMAP login rejected:",
+            "IMAP login accepted:",
+            "IMAP SELECT INBOX:",
+            "IMAP APPEND:",
+            "IMAP UID SEARCH:",
+            "IMAP UID FETCH:",
+            "IMAP UID STORE:",
+            "IMAP STATUS:",
+            "IMAP EXPUNGE:",
+            "IMAP CLOSE:",
+            "IMAP LOGOUT:",
+            "IMAP disconnect:",
+        ):
+            self.assertIn(expected, joined)
+
 
 if __name__ == "__main__":
     unittest.main()

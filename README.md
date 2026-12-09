@@ -112,6 +112,7 @@ podman compose -f compose.example.yml up -d
 | `EPHEMERAL_ENABLED` | `false` | Enable `ephemeral@localhost` / `ephemeral` login. |
 | `EPHEMERAL_MAILDIR` | `/tmp/ephemeral-maildir` | Path for ephemeral Maildir. |
 | `WIPE_EPHEMERAL` | `true` | Wipe `EPHEMERAL_MAILDIR` on startup when truthy. |
+| `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`; `--verbose` forces `DEBUG`). |
 
 ### Feeds Pipeline (`feeds@localhost`)
 
@@ -132,6 +133,10 @@ podman compose -f compose.example.yml up -d
 | `RESEND_ON_UPDATE` | `false` | Resend a work if `entry.updated > stored.feed_updated`. |
 | `ALLOWED_FEED_HOSTS` | `archiveofourown.org,www.archiveofourown.org` | Comma-separated SSRF allowlist for `[feed].url`. |
 | `AO3_COOKIES_FILE` | `""` | Optional JSON cookie list passed to FlareSolverr. |
+
+In feed TOML `[filters]`, `words_min`, `words_max`, and `min_kudos` treat `0`, `-1`, or omitting the key as unlimited/disabled. `[feed]` accepts `poll_interval` (or `poll_interval_seconds`).
+
+AO3 HTML works/search URLs (such as `https://archiveofourown.org/tags/<Tag>/works` or `/works?...`) are recommended because they support `?page=N` backfill pagination, sort recently updated multi-chapter works, and include full stats (`kudos`, `words`, `language`, `complete`, tags, and characters). Legacy Atom URLs (`https://archiveofourown.org/tags/<id>/feed.atom`) are also supported, though AO3 Atom feeds omit kudos/bookmarks/hits and ignore `?page=N` pagination.
 
 ### Subscriptions Pipeline (`subscriptions@localhost`)
 

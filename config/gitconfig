@@ -11,3 +11,9 @@
     defaultBranch = main
 [safe]
     directory = /data/subscriptions
+[gc]
+    auto = 0
+    autoDetach = false
+[maintenance]
+    auto = false
+    autoDetach = false

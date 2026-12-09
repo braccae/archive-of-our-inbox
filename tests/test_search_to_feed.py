@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from archive_of_our_inbox.poller.feeds import load_feed_file
-from archive_of_our_inbox.poller.search_to_feed import search_url_to_toml
+from archive_of_our_inbox.poller.search_to_feed import ao3_encode_tag, search_url_to_toml
 
 
 class SearchToFeedTests(unittest.TestCase):
@@ -36,7 +36,7 @@ class SearchToFeedTests(unittest.TestCase):
         parsed = tomllib.loads(toml_text)
         self.assertEqual(
             parsed["feed"]["url"],
-            "https://archiveofourown.org/tags/Example%20Fandom/works.atom",
+            "https://archiveofourown.org/tags/Example%20Fandom/works",
         )
         self.assertEqual(parsed["filters"]["required_tags"], ["Slow Burn", "Hurt/Comfort"])
         self.assertEqual(parsed["filters"]["excluded_tags"], ["Angst"])
@@ -60,12 +60,18 @@ class SearchToFeedTests(unittest.TestCase):
 
         toml_text, _ = search_url_to_toml(
             "https://archiveofourown.org/works?work_search%5Blanguage_id%5D=fr",
-            feed_url="https://archiveofourown.org/tags/Example%20Fandom/works.atom",
+            feed_url="https://archiveofourown.org/tags/Example%20Fandom/works",
             name="Custom Name",
         )
         parsed = tomllib.loads(toml_text)
         self.assertEqual(parsed["feed"]["name"], "Custom Name")
         self.assertEqual(parsed["filters"]["languages"], ["fr"])
+
+    def test_ao3_encode_tag_special_chars(self) -> None:
+        self.assertEqual(
+            ao3_encode_tag("Example (TV) / A & B . C #1 ?"),
+            "Example%20(TV)%20*s*%20A%20*a*%20B%20*d*%20C%20*h*1%20*q*",
+        )
 
 
 if __name__ == "__main__":

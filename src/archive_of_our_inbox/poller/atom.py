@@ -62,6 +62,9 @@ class Entry:
     published_date: str | None
     updated_date: str | None
     all_tags: tuple[str, ...]
+    characters: tuple[str, ...] = ()
+    categories: tuple[str, ...] = ()
+    language_code: str = ""
 
 
 class _SummaryTextExtractor(HTMLParser):
@@ -130,6 +133,8 @@ def parse_summary(summary_html: str) -> dict[str, object]:
     language = ""
     fandoms: tuple[str, ...] = ()
     relationships: tuple[str, ...] = ()
+    characters: tuple[str, ...] = ()
+    categories: tuple[str, ...] = ()
     additional_tags: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
     rating = ""
@@ -144,6 +149,10 @@ def parse_summary(summary_html: str) -> dict[str, object]:
             fandoms = _split_tags(match.group(1))
         elif match := re.match(r"^Relationships?:\s*(.+)$", line, flags=re.IGNORECASE):
             relationships = _split_tags(match.group(1))
+        elif match := re.match(r"^Characters?:\s*(.+)$", line, flags=re.IGNORECASE):
+            characters = _split_tags(match.group(1))
+        elif match := re.match(r"^Categories?:\s*(.+)$", line, flags=re.IGNORECASE):
+            categories = _split_tags(match.group(1))
         elif match := re.match(r"^Additional Tags?:\s*(.+)$", line, flags=re.IGNORECASE):
             additional_tags = _split_tags(match.group(1))
         elif match := re.match(
@@ -153,7 +162,7 @@ def parse_summary(summary_html: str) -> dict[str, object]:
         elif match := re.match(r"^Ratings?:\s*(.+)$", line, flags=re.IGNORECASE):
             rating = match.group(1).strip()
 
-        if match := re.search(r"\bWords:\s*([\d,]+)", line, flags=re.IGNORECASE):
+        if match := re.search(r"\bWords:\s*(\d+(?:,\d+)*)", line, flags=re.IGNORECASE):
             words = _parse_int(match.group(1))
         if match := re.search(
             r"\bChapters:\s*(\d+)\s*/\s*(\d+|\?)", line, flags=re.IGNORECASE
@@ -185,11 +194,11 @@ def parse_summary(summary_html: str) -> dict[str, object]:
             r"\bUpdated:\s*(\d{4}-\d{2}-\d{2})", line, flags=re.IGNORECASE
         ):
             updated_date = match.group(1)
-        if match := re.search(r"\bKudos:\s*([\d,]+)", line, flags=re.IGNORECASE):
+        if match := re.search(r"\bKudos:\s*(\d+(?:,\d+)*)", line, flags=re.IGNORECASE):
             kudos = _parse_int(match.group(1))
-        if match := re.search(r"\bBookmarks:\s*([\d,]+)", line, flags=re.IGNORECASE):
+        if match := re.search(r"\bBookmarks:\s*(\d+(?:,\d+)*)", line, flags=re.IGNORECASE):
             bookmarks = _parse_int(match.group(1))
-        if match := re.search(r"\bHits:\s*([\d,]+)", line, flags=re.IGNORECASE):
+        if match := re.search(r"\bHits:\s*(\d+(?:,\d+)*)", line, flags=re.IGNORECASE):
             hits = _parse_int(match.group(1))
 
     return {
@@ -201,6 +210,8 @@ def parse_summary(summary_html: str) -> dict[str, object]:
         "language": language,
         "fandoms": fandoms,
         "relationships": relationships,
+        "characters": characters,
+        "categories": categories,
         "additional_tags": additional_tags,
         "warnings": warnings,
         "rating": rating,
@@ -217,7 +228,22 @@ def _date_prefix(iso_text: str) -> str | None:
     return match.group(1) if match else None
 
 
-def parse_feed(body: str | bytes) -> list[Entry]:
+def detect_feed_format(body: str | bytes) -> str:
+    """Return ``'html'`` for AO3 HTML pages or ``'atom'`` for Atom XML feeds."""
+    text = body.decode("utf-8", errors="replace") if isinstance(body, bytes) else body
+    head = text.lstrip("\ufeff \t\r\n")[:1024].lower()
+    if re.match(
+        r"^(?:<!--.*?-->\s*)*(?:<!doctype\s+html|<html|<head|<body|<div|<ol|<title)\b",
+        head,
+        flags=re.DOTALL,
+    ):
+        return "html"
+    if '<li id="work_' in head or "<li id='work_" in head:
+        return "html"
+    return "atom"
+
+
+def parse_atom_feed(body: str | bytes) -> list[Entry]:
     """Parse an AO3 Atom feed XML document into a list of :class:`Entry` items."""
     text = body.decode("utf-8", errors="replace") if isinstance(body, bytes) else body
     try:
@@ -259,7 +285,7 @@ def parse_feed(body: str | bytes) -> list[Entry]:
 
         url = alt_url or f"https://archiveofourown.org/works/{work_id}"
 
-        categories = tuple(
+        atom_categories = tuple(
             term.strip()
             for cat in elem.findall(f"{{{ATOM_NS}}}category")
             if (term := cat.attrib.get("term", "").strip())
@@ -268,10 +294,23 @@ def parse_feed(body: str | bytes) -> list[Entry]:
         meta = parse_summary(summary_html)
         fandoms = tuple(meta["fandoms"])  # type: ignore[arg-type]
         relationships = tuple(meta["relationships"])  # type: ignore[arg-type]
+        characters = tuple(meta["characters"])  # type: ignore[arg-type]
+        summary_categories = tuple(meta["categories"])  # type: ignore[arg-type]
+        categories = _dedupe_tags((atom_categories, summary_categories))
         additional_tags = tuple(meta["additional_tags"])  # type: ignore[arg-type]
         warnings = tuple(meta["warnings"])  # type: ignore[arg-type]
+        rating = str(meta["rating"])
+        rating_tuple = (rating,) if rating else ()
         all_tags = _dedupe_tags(
-            (categories, fandoms, relationships, additional_tags, warnings)
+            (
+                categories,
+                fandoms,
+                relationships,
+                characters,
+                additional_tags,
+                warnings,
+                rating_tuple,
+            )
         )
 
         published_date = meta["published_date"] or _date_prefix(published)
@@ -296,40 +335,61 @@ def parse_feed(body: str | bytes) -> list[Entry]:
                 relationships=relationships,
                 additional_tags=additional_tags,
                 warnings=warnings,
-                rating=str(meta["rating"]),
+                rating=rating,
                 kudos=meta["kudos"],  # type: ignore[arg-type]
                 bookmarks=meta["bookmarks"],  # type: ignore[arg-type]
                 hits=meta["hits"],  # type: ignore[arg-type]
                 published_date=published_date,  # type: ignore[arg-type]
                 updated_date=updated_date,  # type: ignore[arg-type]
                 all_tags=all_tags,
+                characters=characters,
+                categories=categories,
             )
         )
 
     return entries
 
 
-def language_matches(entry_lang: str, wanted: Iterable[str]) -> bool:
-    """Return True if ``entry_lang`` matches any requested code or language name."""
+def parse_feed(body: str | bytes) -> list[Entry]:
+    """Parse an AO3 Atom XML feed or HTML works listing into :class:`Entry` items."""
+    if detect_feed_format(body) == "html":
+        from archive_of_our_inbox.poller.html_works import parse_html_works
+
+        return parse_html_works(body)
+    return parse_atom_feed(body)
+
+
+def language_matches(
+    entry_lang: str,
+    wanted: Iterable[str],
+    *,
+    entry_lang_code: str = "",
+) -> bool:
+    """Return True if ``entry_lang`` or ``entry_lang_code`` matches any requested language."""
     wanted_list = [str(w).strip().lower() for w in wanted if str(w).strip()]
     if not wanted_list:
         return True
 
     norm_entry = (entry_lang or "").strip().lower()
-    if not norm_entry:
+    norm_code = (entry_lang_code or "").strip().lower()
+    if not norm_entry and not norm_code:
         return False
 
     reverse_names = {name: code for code, name in LANG_NAMES.items()}
 
     for req in wanted_list:
-        if norm_entry == req:
+        if norm_entry == req or (norm_code and norm_code == req):
             return True
         mapped = LANG_NAMES.get(req)
         if mapped is not None and norm_entry == mapped:
             return True
         rev_code = reverse_names.get(req)
-        if rev_code is not None and norm_entry == rev_code:
+        if rev_code is not None and (norm_entry == rev_code or (norm_code and norm_code == rev_code)):
             return True
+        if norm_code:
+            code_name = LANG_NAMES.get(norm_code)
+            if code_name is not None and code_name == req:
+                return True
     return False
 
 
@@ -366,14 +426,16 @@ def filter_entry(entry: Entry, filters: Filters) -> tuple[bool, list[str]]:
         reasons.append("required_tags")
     if _matches_excluded(filters.excluded_tags, entry.all_tags):
         reasons.append("excluded_tags")
-    if not language_matches(entry.language, filters.languages):
+    if not language_matches(
+        entry.language, filters.languages, entry_lang_code=entry.language_code
+    ):
         reasons.append("languages")
 
-    if filters.words_min is not None and (
+    if filters.words_min is not None and filters.words_min > 0 and (
         entry.words is None or entry.words < filters.words_min
     ):
         reasons.append("words_min")
-    if filters.words_max is not None and (
+    if filters.words_max is not None and filters.words_max > 0 and (
         entry.words is None or entry.words > filters.words_max
     ):
         reasons.append("words_max")
@@ -388,7 +450,7 @@ def filter_entry(entry: Entry, filters: Filters) -> tuple[bool, list[str]]:
     elif filters.crossover == "false" and entry.crossover:
         reasons.append("crossover")
 
-    if filters.min_kudos is not None and (
+    if filters.min_kudos is not None and filters.min_kudos > 0 and (
         entry.kudos is None or entry.kudos < filters.min_kudos
     ):
         reasons.append("min_kudos")

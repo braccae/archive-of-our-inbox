@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email.parser
 import email.policy
+import logging
 import sqlite3
 import time
 from collections.abc import Iterable
@@ -25,6 +26,8 @@ from archive_of_our_inbox.imap.mime import (
     parse_imap_date,
     sanitize_header_value,
 )
+
+logger = logging.getLogger(__name__)
 
 MAIL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS messages (
@@ -90,6 +93,13 @@ class SqliteMailbox:
             (initial_uv,),
         )
         self.db.commit()
+        logger.debug(
+            "Opened SQLite mailbox %s (messages=%d unseen=%d uidvalidity=%d)",
+            self.db_path,
+            self.getMessageCount(),
+            self.getUnseenCount(),
+            self.getUIDValidity(),
+        )
 
     def _conn(self) -> sqlite3.Connection:
         if self.db is None:
@@ -258,6 +268,7 @@ class SqliteMailbox:
         rows = self._selected(messages, bool(uid))
         updated: dict[int, list[str]] = {}
         dirty = False
+        changed = 0
         for seq, row in rows:
             current = set(str(row["flags"]))
             if mode == 0:
@@ -273,9 +284,24 @@ class SqliteMailbox:
                     (new_str, int(row["uid"])),
                 )
                 dirty = True
+                changed += 1
             updated[seq] = letters_to_imap(new_str)
+        mode_str = "set" if mode == 0 else ("+add" if mode > 0 else "-remove")
         if dirty:
             conn.commit()
+            logger.info(
+                "SQLite store %s: updated %d message(s) (mode=%s flags=%s)",
+                self.db_path.name,
+                changed,
+                mode_str,
+                letters_to_imap(letters_to_str(target)),
+            )
+        else:
+            logger.debug(
+                "SQLite store %s: no changes (%d matched)",
+                self.db_path.name,
+                len(updated),
+            )
         return updated
 
     def expunge(self) -> list[int]:
@@ -291,11 +317,18 @@ class SqliteMailbox:
             """
         ).fetchall()
         if not rows:
+            logger.debug("SQLite expunge %s: nothing to expunge", self.db_path.name)
             return []
         seqs = [int(row["seq"]) for row in rows]
         uids = [(int(row["uid"]),) for row in rows]
         conn.executemany("DELETE FROM messages WHERE uid = ?", uids)
         conn.commit()
+        logger.info(
+            "SQLite expunge %s: deleted %d message(s) (seqs=%s)",
+            self.db_path.name,
+            len(seqs),
+            seqs,
+        )
         return seqs
 
     def addMessage(
@@ -318,6 +351,14 @@ class SqliteMailbox:
         conn.commit()
         if cursor.rowcount > 0:
             uid = int(cursor.lastrowid)
+            logger.info(
+                "SQLite append %s: uid=%d message_id=%s flags=%s bytes=%d",
+                self.db_path.name,
+                uid,
+                msg_id or "<none>",
+                letters_to_imap(flag_str),
+                len(raw),
+            )
         else:
             existing = conn.execute(
                 "SELECT uid FROM messages WHERE message_id = ?", (msg_id,)
@@ -325,6 +366,12 @@ class SqliteMailbox:
             if existing is None:
                 raise RuntimeError("Failed to locate inserted or existing SQLite message row")
             uid = int(existing["uid"])
+            logger.info(
+                "SQLite append %s: duplicate message_id=%s ignored (existing uid=%d)",
+                self.db_path.name,
+                msg_id or "<none>",
+                uid,
+            )
         return defer.succeed(uid)
 
     def destroy(self) -> None:
@@ -361,7 +408,15 @@ class MailStore:
             (msg_id, raw, time.time()),
         )
         conn.commit()
-        return cur.rowcount > 0
+        inserted = cur.rowcount > 0
+        logger.debug(
+            "MailStore add %s: %s message_id=%s bytes=%d",
+            self.db_path.name,
+            "inserted" if inserted else "duplicate",
+            msg_id or "<none>",
+            len(raw),
+        )
+        return inserted
 
     def prune_seen(self, retention_days: int) -> int:
         if retention_days <= 0:
@@ -373,7 +428,14 @@ class MailStore:
             (cutoff,),
         )
         conn.commit()
-        return int(cur.rowcount)
+        removed = int(cur.rowcount)
+        logger.debug(
+            "MailStore prune %s: removed %d seen message(s) older than %dd",
+            self.db_path.name,
+            removed,
+            retention_days,
+        )
+        return removed
 
     def count(self) -> int:
         row = self._conn().execute("SELECT COUNT(*) AS cnt FROM messages").fetchone()

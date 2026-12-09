@@ -24,7 +24,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      git openssh-client ca-certificates tzdata \
+      git openssh-client ca-certificates tzdata tini \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/.venv /app/.venv
@@ -35,5 +35,5 @@ RUN chmod 0755 /usr/local/bin/entrypoint.sh \
 
 WORKDIR /data
 EXPOSE 993
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
 CMD ["serve"]

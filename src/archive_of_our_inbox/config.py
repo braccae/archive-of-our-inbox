@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
 
 def parse_bool(value: str | None, default: bool) -> bool:
     """Parse an environment boolean string using standard falsey literals."""
@@ -138,10 +140,15 @@ class AppConfig:
     feeds: FeedsConfig
     subscriptions: SubscriptionsConfig
     ephemeral: EphemeralConfig
+    log_level: str = "INFO"
 
     def __post_init__(self) -> None:
         if not (1 <= self.imap_port <= 65535):
             raise ValueError(f"IMAP_PORT must be between 1 and 65535, got {self.imap_port}")
+        if not isinstance(self.log_level, str) or self.log_level.strip().upper() not in VALID_LOG_LEVELS:
+            raise ValueError(
+                f"LOG_LEVEL must be one of {sorted(VALID_LOG_LEVELS)}, got {self.log_level!r}"
+            )
 
     def validate_for_serve(self) -> None:
         """Ensure at least one mailbox backend is enabled before serving IMAP."""
@@ -232,6 +239,8 @@ def load_config(environ: Mapping[str, str] | None = None) -> AppConfig:
         wipe_on_startup=parse_bool(env.get("WIPE_EPHEMERAL"), True),
     )
 
+    log_level = (env.get("LOG_LEVEL") or "INFO").strip().upper() or "INFO"
+
     return AppConfig(
         imap_host=imap_host,
         imap_port=imap_port,
@@ -239,4 +248,5 @@ def load_config(environ: Mapping[str, str] | None = None) -> AppConfig:
         feeds=feeds,
         subscriptions=subscriptions,
         ephemeral=ephemeral,
+        log_level=log_level,
     )

@@ -10,11 +10,25 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from twisted.internet import defer, reactor, threads
 
 logger = logging.getLogger(__name__)
 _ORIG_DEFER_TO_THREAD = threads.deferToThread
+
+
+def redact_remote_url(url: str) -> str:
+    """Mask any embedded password in URL-style Git remotes while keeping SSH SCP strings intact."""
+    cleaned = url.strip()
+    if not cleaned:
+        return ""
+    parsed = urlsplit(cleaned)
+    if parsed.scheme and parsed.password is not None and "@" in parsed.netloc:
+        userinfo, hostinfo = parsed.netloc.rsplit("@", 1)
+        user_part = userinfo.split(":", 1)[0]
+        return urlunsplit(parsed._replace(netloc=f"{user_part}:***@{hostinfo}"))
+    return cleaned
 
 
 class GitMaildirController:
@@ -125,7 +139,19 @@ class GitMaildirController:
         check: bool = True,
         for_commit: bool = False,
     ) -> subprocess.CompletedProcess[str]:
-        cmd = ["git", "-c", f"safe.directory={self.repo_path}"]
+        cmd = [
+            "git",
+            "-c",
+            f"safe.directory={self.repo_path}",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "gc.autoDetach=false",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "maintenance.autoDetach=false",
+        ]
         if for_commit:
             cmd.extend(
                 [
@@ -176,8 +202,9 @@ class GitMaildirController:
 
         if updated != existing_lines or not exclude_file.exists():
             exclude_file.write_text("\n".join(updated) + "\n", encoding="utf-8")
+            logger.info("Git updated %s to exclude %s", exclude_file, self.uidmap_rel)
 
-        self._run_git(
+        rm_proc = self._run_git(
             "rm",
             "--cached",
             "--ignore-unmatch",
@@ -185,6 +212,8 @@ class GitMaildirController:
             self.uidmap_rel,
             check=False,
         )
+        if rm_proc.stdout.strip():
+            logger.info("Git untracked %s from index", self.uidmap_rel)
 
     def ensure_repo(self) -> None:
         self.repo_path.mkdir(parents=True, exist_ok=True)
@@ -193,16 +222,20 @@ class GitMaildirController:
 
         if not (self.repo_path / ".git").exists():
             self._run_git("init", "-b", self.branch)
+            logger.info("Git initialized repository at %s (branch=%s)", self.repo_path, self.branch)
 
         if self.remote:
             cur_remote = self._run_git("remote", "get-url", "origin", check=False)
             if cur_remote.returncode != 0:
                 self._run_git("remote", "add", "origin", self.remote)
+                logger.info("Git configured remote origin=%s", redact_remote_url(self.remote))
             elif cur_remote.stdout.strip() != self.remote:
                 self._run_git("remote", "set-url", "origin", self.remote)
+                logger.info("Git configured remote origin=%s", redact_remote_url(self.remote))
 
         self.ensure_uidmap_excluded()
         if self.remote and self._clean():
+            logger.info("Git startup pull from origin/%s", self.branch)
             self._pull_worker()
 
     def _clean(self) -> bool:
@@ -211,6 +244,13 @@ class GitMaildirController:
 
     def _has_head(self) -> bool:
         return self._run_git("rev-parse", "--verify", "HEAD", check=False).returncode == 0
+
+    def _head_short(self) -> str | None:
+        proc = self._run_git("rev-parse", "--short", "HEAD", check=False)
+        if proc.returncode != 0:
+            return None
+        val = proc.stdout.strip()
+        return val or None
 
     def _has_remote_branch(self) -> bool:
         return (
@@ -225,11 +265,19 @@ class GitMaildirController:
         )
 
     def _pull_rebase(self) -> None:
+        before_head = self._head_short()
         self._run_git("fetch", "--prune", "origin")
         if not self._has_remote_branch():
+            logger.debug("Git pull: remote branch origin/%s does not exist yet", self.branch)
             return
         if not self._has_head():
             self._run_git("pull", "--ff-only", "origin", self.branch)
+            logger.info(
+                "Git pull: initialized %s at %s from origin/%s",
+                self.branch,
+                self._head_short() or "HEAD",
+                self.branch,
+            )
             return
         is_anc = self._run_git(
             "merge-base",
@@ -239,6 +287,11 @@ class GitMaildirController:
             check=False,
         )
         if is_anc.returncode == 0:
+            logger.debug(
+                "Git pull: origin/%s already up to date at %s",
+                self.branch,
+                before_head or "HEAD",
+            )
             return
         proc = self._run_git(
             "pull",
@@ -254,14 +307,31 @@ class GitMaildirController:
             if (git_dir / "rebase-merge").exists() or (git_dir / "rebase-apply").exists():
                 self._run_git("rebase", "--abort", check=False)
             detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+            logger.warning("Git pull --rebase from origin/%s failed: %s", self.branch, detail)
             raise RuntimeError(f"git pull --rebase failed: {detail}")
+        logger.info(
+            "Git pull: updated %s -> %s from origin/%s",
+            before_head or "none",
+            self._head_short() or "HEAD",
+            self.branch,
+        )
 
     def _stage_and_commit(self) -> None:
         self._run_git("add", "-A", "--", self.maildir_rel)
-        diff = self._run_git("diff", "--cached", "--quiet", check=False)
-        if diff.returncode != 0:
+        diff = self._run_git("diff", "--cached", "--name-only", check=False)
+        staged = [line for line in diff.stdout.splitlines() if line.strip()]
+        if staged:
             stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            self._run_git("commit", "-m", f"maildir: sync {stamp}", for_commit=True)
+            commit_msg = f"maildir: sync {stamp}"
+            self._run_git("commit", "-m", commit_msg, for_commit=True)
+            logger.info(
+                "Git commit %s: %s (%d file(s))",
+                self._head_short() or "HEAD",
+                commit_msg,
+                len(staged),
+            )
+        else:
+            logger.debug("Git commit: no Maildir changes to commit")
 
     def _ahead_count(self) -> int:
         if not self._has_remote_branch():
@@ -279,7 +349,13 @@ class GitMaildirController:
 
         self._pull_rebase()
         self._stage_and_commit()
-        if self._ahead_count() == 0:
+        ahead = self._ahead_count()
+        if ahead == 0:
+            logger.debug(
+                "Git sync: branch %s already up to date with origin/%s",
+                self.branch,
+                self.branch,
+            )
             return
 
         for attempt in range(1, 5):
@@ -291,14 +367,32 @@ class GitMaildirController:
                 check=False,
             )
             if push.returncode == 0:
+                logger.info(
+                    "Git push: pushed %d commit(s) to origin/%s",
+                    ahead,
+                    self.branch,
+                )
                 return
+            detail = push.stderr.strip() or push.stdout.strip() or f"exit {push.returncode}"
             if attempt == 4:
-                detail = push.stderr.strip() or push.stdout.strip() or f"exit {push.returncode}"
                 raise RuntimeError(f"git push failed after 4 attempts: {detail}")
-            time.sleep(self.push_retry_sleep * attempt)
+            wait_s = self.push_retry_sleep * attempt
+            logger.warning(
+                "Git push attempt %d/4 to origin/%s rejected; pulling/rebasing and retrying in %.1fs: %s",
+                attempt,
+                self.branch,
+                wait_s,
+                detail,
+            )
+            time.sleep(wait_s)
             self._pull_rebase()
             self._stage_and_commit()
-            if self._ahead_count() == 0:
+            ahead = self._ahead_count()
+            if ahead == 0:
+                logger.debug(
+                    "Git sync: branch %s already up to date after rebase",
+                    self.branch,
+                )
                 return
 
     def _pull_worker(self) -> None:
@@ -319,9 +413,18 @@ class GitMaildirController:
         self.timer = self.clock.callLater(delay, self.commit_and_push)
 
     def schedule_sync(self, reason: str = "mutate") -> None:
-        logger.debug("Scheduling git sync (%s) in %.1fs", reason, self.delay_seconds)
+        was_dirty = self.dirty
         self.dirty = True
         self.generation += 1
+        if not was_dirty:
+            logger.info("Git sync scheduled (reason=%s) in %.0fs", reason, self.delay_seconds)
+        else:
+            logger.debug(
+                "Git sync debounce reset (reason=%s, gen=%d) in %.0fs",
+                reason,
+                self.generation,
+                self.delay_seconds,
+            )
         self._arm_timer(self.delay_seconds)
 
     def commit_and_push(
@@ -342,6 +445,10 @@ class GitMaildirController:
                     self.dirty = False
                 else:
                     self.dirty = True
+                    logger.info(
+                        "Git sync finished; newer local changes pending, rescheduling in %.0fs",
+                        self.delay_seconds,
+                    )
                     self._arm_timer(self.delay_seconds)
 
             def _on_err(failure: Any) -> Any:
@@ -357,7 +464,10 @@ class GitMaildirController:
         return self.lock.run(_locked_sync)
 
     def pull_if_clean(self) -> defer.Deferred[None]:
-        if not self.remote or self.dirty:
+        if not self.remote:
+            return defer.succeed(None)
+        if self.dirty:
+            logger.debug("Skipping pull_if_clean: local changes pending sync")
             return defer.succeed(None)
 
         def _locked_pull() -> defer.Deferred[None]:
@@ -369,6 +479,8 @@ class GitMaildirController:
 
     def flush(self) -> defer.Deferred[None]:
         self._cancel_timer()
+        if self.dirty:
+            logger.info("Git flush: committing and pushing pending Maildir changes")
 
         def _loop(remaining: int) -> defer.Deferred[None]:
             if not self.dirty or remaining <= 0:

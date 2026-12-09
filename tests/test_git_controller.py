@@ -10,7 +10,7 @@ from unittest import mock
 
 from twisted.internet import task
 
-from archive_of_our_inbox.backends.git_sync import GitMaildirController
+from archive_of_our_inbox.backends.git_sync import GitMaildirController, redact_remote_url
 from archive_of_our_inbox.backends.maildir_mailbox import MaildirMailbox
 
 
@@ -189,6 +189,64 @@ class GitControllerTests(unittest.TestCase):
         self.assertTrue(ctrl.dirty)
         self.assertIsNotNone(ctrl.timer)
         self.assertTrue(ctrl.timer.active())
+
+    def test_redact_remote_url_and_git_logging(self) -> None:
+        self.assertEqual(
+            redact_remote_url("https://alice:s3cr3t@github.com/org/repo.git"),
+            "https://alice:***@github.com/org/repo.git",
+        )
+        self.assertEqual(
+            redact_remote_url("ssh://user:pw@example.com/repo.git"),
+            "ssh://user:***@example.com/repo.git",
+        )
+        self.assertEqual(
+            redact_remote_url("git@github.com:org/repo.git"),
+            "git@github.com:org/repo.git",
+        )
+        self.assertEqual(redact_remote_url("/tmp/bare.git"), "/tmp/bare.git")
+
+        with self.assertLogs("archive_of_our_inbox.backends.git_sync", level="INFO") as cm:
+            ctrl = GitMaildirController(
+                self.work,
+                remote=str(self.bare),
+                delay_seconds=10.0,
+                push_retry_sleep=0.01,
+                clock=self.clock,
+            )
+            ctrl.ensure_repo()
+            (self.work / "Maildir" / "new" / "m1").write_bytes(b"Subject: M1\r\n\r\n1\r\n")
+            ctrl.schedule_sync("store")
+            self.clock.advance(10.0)
+
+            _git(self.root, "clone", str(self.bare), str(self.peer))
+            (self.peer / "Maildir" / "new" / "peer_m2").write_bytes(b"Subject: P2\r\n\r\n2\r\n")
+            _git(self.peer, "add", "Maildir")
+            _git(self.peer, "commit", "-m", "peer update")
+            _git(self.peer, "push", "origin", "main")
+            ctrl.pull_if_clean()
+
+        joined = "\n".join(cm.output)
+        for expected in (
+            "Git initialized repository",
+            "Git configured remote origin=",
+            "Git sync scheduled",
+            "Git commit",
+            "Git push:",
+            "Git pull: updated",
+        ):
+            self.assertIn(expected, joined)
+
+    def test_run_git_disables_auto_gc_and_maintenance(self) -> None:
+        ctrl = GitMaildirController(self.work, remote="", clock=self.clock)
+        self.work.mkdir(parents=True, exist_ok=True)
+        fake_proc = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
+        with mock.patch("subprocess.run", return_value=fake_proc) as mocked_run:
+            ctrl._run_git("status")
+        cmd = mocked_run.call_args.args[0]
+        self.assertIn("gc.auto=0", cmd)
+        self.assertIn("gc.autoDetach=false", cmd)
+        self.assertIn("maintenance.auto=false", cmd)
+        self.assertIn("maintenance.autoDetach=false", cmd)
 
 
 if __name__ == "__main__":

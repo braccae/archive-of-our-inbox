@@ -132,6 +132,36 @@ class MaildirMailboxTests(unittest.TestCase):
         mbox.destroy()
         self.assertTrue(self.maildir_path.exists())
 
+    def test_maildir_operational_logging(self) -> None:
+        with self.assertLogs("archive_of_our_inbox.backends.maildir_mailbox", level="INFO") as cm:
+            mbox = MaildirMailbox(self.maildir_path, uidmap_path=self.uidmap_path)
+            (self.maildir_path / "new" / "external_1").write_bytes(
+                b"Subject: Ext\r\n\r\nHi\r\n"
+            )
+            mbox.refresh()
+            uid = mbox.addMessage(b"Subject: Appended\r\n\r\nBody\r\n", flags=()).result
+            mbox.store(imap4.MessageSet(uid), ["\\Seen", "\\Deleted"], 1, uid=1)
+            mbox.expunge()
+
+            old = time.time() - (45 * 86400)
+            mbox.store(imap4.MessageSet(1), ["\\Seen"], 1, uid=0)
+            for p in (self.maildir_path / "cur").iterdir():
+                os.utime(p, (old, old))
+            mbox.prune_seen(30)
+            mbox.destroy()
+
+        joined = "\n".join(cm.output)
+        for expected in (
+            "Maildir initialized uidmap",
+            "Maildir scanned",
+            "Maildir refresh",
+            "Maildir append",
+            "Maildir store",
+            "Maildir expunge",
+            "Maildir prune",
+        ):
+            self.assertIn(expected, joined)
+
 
 if __name__ == "__main__":
     unittest.main()
